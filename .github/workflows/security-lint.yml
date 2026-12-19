@@ -52,6 +52,22 @@ jobs:
           find . -iname 'dockerfile*' -not -path './.git/*' -not -path '*/node_modules/*' -print0 \
             | xargs -0 -r ./hadolint --failure-threshold error
 
+      - name: Collect hadolint results as JSON (for the Verkkohessu Posture view)
+        if: always()
+        run: |
+          mkdir -p sec-out/hadolint
+          find . -iname 'dockerfile*' -not -path './.git/*' -not -path '*/node_modules/*' -print0 \
+            | xargs -0 -r ./hadolint --no-fail -f json > sec-out/hadolint/hadolint.json || true
+
+      # actions/upload-artifact v7.0.1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: sec-hadolint
+          path: sec-out/hadolint/
+          retention-days: 14
+          if-no-files-found: ignore
+
   pip-audit:
     runs-on: ubuntu-latest
     steps:
@@ -82,6 +98,25 @@ jobs:
           fi
           exit $rc
 
+      - name: Collect pip-audit results as JSON (for the Verkkohessu Posture view)
+        if: always()
+        run: |
+          mkdir -p sec-out/pip-audit
+          n=0
+          for args in '-r app/requirements.txt'; do
+            n=$((n+1))
+            pip-audit $args -f json -o sec-out/pip-audit/$n.json --progress-spinner off || true
+          done
+
+      # actions/upload-artifact v7.0.1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: sec-pip-audit
+          path: sec-out/pip-audit/
+          retention-days: 14
+          if-no-files-found: ignore
+
   bandit:
     runs-on: ubuntu-latest
     steps:
@@ -106,3 +141,18 @@ jobs:
             rc=0
           fi
           exit $rc
+
+      - name: Collect bandit results as JSON (for the Verkkohessu Posture view)
+        if: always()
+        run: |
+          mkdir -p sec-out/bandit
+          bandit -r . -ll --skip B310 -x './tests,./test,./node_modules,./.git,./.venv,./sec-out' -f json -o sec-out/bandit/bandit.json -q || true
+
+      # actions/upload-artifact v7.0.1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: sec-bandit
+          path: sec-out/bandit/
+          retention-days: 14
+          if-no-files-found: ignore
