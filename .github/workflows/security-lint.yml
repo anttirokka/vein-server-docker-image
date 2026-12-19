@@ -1,0 +1,158 @@
+name: Security lint
+
+# Checks that complement Dependabot:
+#   hadolint     Dockerfile best practice and risky instructions (fails on errors only)
+#   pip-audit    known vulnerabilities in the Python dependencies, transitive ones included
+#   bandit       static analysis of the Python code (medium and high severity, B310 skipped)
+#
+# Same pinning policy as docker-containers/.github/workflows/security-lint.yml: hadolint is a
+# release binary verified against a pinned sha256, pip-audit is installed with --require-hashes
+# from .github/security/requirements-pip-audit.txt, actions are pinned by commit SHA. Bump any
+# of them by hand in a reviewed commit, never through Dependabot or a floating tag (Trivy and
+# KICS were compromised that way in March 2026).
+#
+# The audits are report-only for now (the *_SOFT_FAIL flags below); flip them to enforce.
+# They also run weekly, because new advisories appear without any code change.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HADOLINT_VERSION: v2.15.1
+  HADOLINT_SHA256: c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507
+  PIP_AUDIT_SOFT_FAIL: "true"
+  BANDIT_SOFT_FAIL: "true"
+
+jobs:
+  hadolint:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Install hadolint (pinned, sha256 verified)
+        run: |
+          curl -sSfL -o hadolint "https://github.com/hadolint/hadolint/releases/download/${HADOLINT_VERSION}/hadolint-linux-x86_64"
+          echo "${HADOLINT_SHA256}  hadolint" | sha256sum -c -
+          chmod +x hadolint
+
+      - name: hadolint
+        run: |
+          find . -iname 'dockerfile*' -not -path './.git/*' -not -path '*/node_modules/*' -print0 \
+            | xargs -0 -r ./hadolint --failure-threshold error
+
+      - name: Collect hadolint results as JSON (for the Verkkohessu Posture view)
+        if: always()
+        run: |
+          mkdir -p sec-out/hadolint
+          find . -iname 'dockerfile*' -not -path './.git/*' -not -path '*/node_modules/*' -print0 \
+            | xargs -0 -r ./hadolint --no-fail -f json > sec-out/hadolint/hadolint.json || true
+
+      # actions/upload-artifact v7.0.1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: sec-hadolint
+          path: sec-out/hadolint/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      # actions/setup-python v5.6.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+
+      - name: Install pip-audit from the hash-locked requirements
+        run: python -m pip install --no-cache-dir --require-hashes -r .github/security/requirements-pip-audit.txt
+
+      - name: pip-audit
+        run: |
+          rc=0
+          run_audit() {
+            echo "::group::pip-audit $*"
+            pip-audit "$@" --progress-spinner off || rc=1
+            echo "::endgroup::"
+          }
+          run_audit -r app/requirements.txt
+          if [ "${PIP_AUDIT_SOFT_FAIL}" = "true" ] && [ "$rc" != "0" ]; then
+            echo "::warning::pip-audit found vulnerabilities (report-only, PIP_AUDIT_SOFT_FAIL=true)"
+            rc=0
+          fi
+          exit $rc
+
+      - name: Collect pip-audit results as JSON (for the Verkkohessu Posture view)
+        if: always()
+        run: |
+          mkdir -p sec-out/pip-audit
+          n=0
+          for args in '-r app/requirements.txt'; do
+            n=$((n+1))
+            pip-audit $args -f json -o sec-out/pip-audit/$n.json --progress-spinner off || true
+          done
+
+      # actions/upload-artifact v7.0.1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: sec-pip-audit
+          path: sec-out/pip-audit/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  bandit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.10"
+
+      - name: Install bandit from the hash-locked requirements
+        run: python -m pip install --no-cache-dir --require-hashes -r .github/security/requirements-bandit.txt
+
+      - name: bandit
+        run: |
+          rc=0
+          # B310 (urlopen scheme audit) is skipped: the URLs are fixed strings. Tests are not scanned.
+          bandit -r . -ll --skip B310 -x './tests,./test,./node_modules,./.git,./.venv' || rc=$?
+          if [ "${BANDIT_SOFT_FAIL}" = "true" ] && [ "$rc" != "0" ]; then
+            echo "::warning::bandit found issues (report-only, BANDIT_SOFT_FAIL=true)"
+            rc=0
+          fi
+          exit $rc
+
+      - name: Collect bandit results as JSON (for the Verkkohessu Posture view)
+        if: always()
+        run: |
+          mkdir -p sec-out/bandit
+          bandit -r . -ll --skip B310 -x './tests,./test,./node_modules,./.git,./.venv,./sec-out' -f json -o sec-out/bandit/bandit.json -q || true
+
+      # actions/upload-artifact v7.0.1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: sec-bandit
+          path: sec-out/bandit/
+          retention-days: 14
+          if-no-files-found: ignore
