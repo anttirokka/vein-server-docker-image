@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.2] - 2026-12-19
+
+### Changes
+- Apply apt upgrades at build time (Grype: 195 fixable findings) (#1) (b197bd2)
+- revert: restore HTTP forwarder, it is required not optional (31784b4)
+- add pre-stop backup hook, remove HTTP forwarder/CORS proxy (65905db)
+- fix experimental (be29756)
+- skip validation phase option (ac14709)
+- fixes + claude (8280cbc)
+- add experimental branch support (8c681ee)
+
+
 ## [1.3.1] - 2026-08-19
 
 ### Changes
