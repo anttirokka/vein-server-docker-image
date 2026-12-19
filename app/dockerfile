@@ -90,7 +90,7 @@ EXPOSE 9080/tcp
 
 # Install gosu for safe privilege dropping at runtime
 # (replaced complex download+verify with simple apt install)
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     gosu \
     libatomic1 \
     libasound2 \
